@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Cold Logistics Route Optimizer</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #sidebar {
+      width: 300px;
+      background: linear-gradient(135deg, #2c3e50, #3498db);
+      color: white;
+      padding: 20px;
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.1);
+      display: flex;
+      flex-direction: column;
+      transition: all 0.3s ease;
+    }
+    #sidebar h2 {
+      text-align: center;
+      margin-bottom: 30px;
+      font-size: 1.5rem;
+      color: #fff;
+      text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    #controls {
+      margin-bottom: 20px;
+    }
+    button {
+      background: #e74c3c;
+      color: white;
+      border: none;
+      padding: 10px 15px;
+      margin: 5px 0;
+      border-radius: 4px;
+      cursor: pointer;
+      width: 100%;
+      font-weight: bold;
+      transition: all 0.3s ease;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+    }
+    button:hover {
+      background: #c0392b;
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+    }
+    #stations-list {
+      flex-grow: 1;
+      overflow-y: auto;
+      margin-top: 20px;
+    }
+    .station-item {
+      background: rgba(255, 255, 255, 0.1);
+      padding: 10px;
+      margin-bottom: 10px;
+      border-radius: 4px;
+      animation: fadeIn 0.5s ease;
+    }
+    .station-item h4 {
+      margin: 0 0 5px 0;
+      color: #fff;
+    }
+    .station-item p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: #ecf0f1;
+    }
+    #map-container {
+      flex-grow: 1;
+      position: relative;
+    }
+    #map {
+      height: 100%;
+      width: 100%;
+    }
+    #eta-panel {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      background: rgba(255, 255, 255, 0.9);
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+      z-index: 1000;
+      max-width: 250px;
+      animation: slideIn 0.5s ease;
+    }
+    #eta-panel h3 {
+      margin-top: 0;
+      color: #2c3e50;
+      border-bottom: 1px solid #eee;
+      padding-bottom: 5px;
+    }
+    .eta-item {
+      margin: 8px 0;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed #eee;
+      animation: fadeIn 0.5s ease;
+    }
+    .eta-item:last-child {
+      border-bottom: none;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(20px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    .leaflet-popup-content {
+      font-weight: bold;
+      color: #2c3e50;
+    }
+    .leaflet-popup-content-wrapper {
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    }
+
+    #animation-controls {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      z-index: 1001;
+      background: rgba(255, 255, 255, 0.9);
+      padding: 10px;
+      border-radius: 6px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    }
+    #animation-controls button {
+      width: auto;
+      margin: 0 5px;
+      padding: 6px 10px;
+      font-size: 0.9rem;
+      background: #3498db;
+    }
+    #animation-controls button:hover {
+      background: #2980b9;
+    }
+  </style>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>Cold Logistics Route Optimizer</h2>
+  <div id="controls">
+    <button onclick="clearMarkers()">Clear All Stations</button>
+    <button onclick="submitStations()">Optimize Route</button>
+  </div>
+  <div id="stations-list">
+    <h3>Stations</h3>
+    <div id="stations-container"></div>
+  </div>
+</div>
+
+<div id="map-container">
+  <div id="eta-panel" style="display: none;">
+    <h3>Estimated Arrival Times</h3>
+    <div id="eta-content"></div>
+  </div>
+  <div id="animation-controls" style="display: none;">
+    <button onclick="pauseAnimation()">⏸ Pause</button>
+    <button onclick="resumeAnimation()">▶️ Play</button>
+    <button onclick="restartAnimation()">🔁 Restart</button>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  let map = L.map('map').setView([12.9716, 77.5946], 12);
+  let stations = [];
+  let markers = [];
+  let truckMarker = null;
+  let animationIndex = 0;
+  let animationCoords = [];
+  let animationPaused = false;
+  let animationTimeout;
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  map.on('click', function(e) {
+    let label = prompt("Enter station label:");
+    if (!label) return;
+
+    let spoilage = null;
+    if (stations.length > 0) {
+      spoilage = parseFloat(prompt("Enter spoilage time in hours (e.g., 2):"));
+      if (isNaN(spoilage)) {
+        alert("Invalid spoilage time.");
+        return;
+      }
+    }
+
+    let marker = L.marker(e.latlng, {
+      icon: L.divIcon({
+        className: 'station-marker',
+        html: `<div style="background: #e74c3c; color: white; border-radius: 50%; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-weight: bold;">${stations.length + 1}</div>`,
+        iconSize: [30, 30]
+      })
+    }).addTo(map).bindPopup(`<b>${label}</b>`).openPopup();
+
+    markers.push(marker);
+    stations.push({
+      label: label,
+      lat: e.latlng.lat,
+      lng: e.latlng.lng,
+      ...(spoilage !== null ? { spoilage_time: spoilage } : {})
+    });
+
+    updateStationsList();
+  });
+
+  function updateStationsList() {
+    const container = document.getElementById('stations-container');
+    container.innerHTML = '';
+    stations.forEach((station, index) => {
+      const item = document.createElement('div');
+      item.className = 'station-item';
+      item.innerHTML = `
+        <h4>${station.label}</h4>
+        <p>Lat: ${station.lat.toFixed(4)}, Lng: ${station.lng.toFixed(4)}</p>
+        ${station.spoilage_time ? `<p>Spoilage: ${station.spoilage_time} hrs</p>` : ''}
+      `;
+      container.appendChild(item);
+    });
+  }
+
+  function clearMarkers() {
+    markers.forEach(marker => map.removeLayer(marker));
+    markers = [];
+    stations = [];
+    if (truckMarker) map.removeLayer(truckMarker);
+    truckMarker = null;
+    document.getElementById('stations-container').innerHTML = '';
+    document.getElementById('eta-panel').style.display = 'none';
+    document.getElementById('animation-controls').style.display = 'none';
+
+    map.eachLayer(layer => {
+      if (layer instanceof L.GeoJSON) map.removeLayer(layer);
+    });
+  }
+
+  async function submitStations() {
+    if (stations.length < 2) {
+      alert("Please add at least 2 stations to optimize the route.");
+      return;
+    }
+    try {
+      const res = await fetch("http://localhost:5000/generate-route", {
+        method: "POST",
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stations: stations })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      // Clear previous layers
+      map.eachLayer(layer => {
+        if (layer instanceof L.GeoJSON) map.removeLayer(layer);
+      });
+
+      const route = L.geoJSON(data.geojson, {
+        style: {
+          color: "#e74c3c",
+          weight: 6,
+          opacity: 0.7
+        }
+      }).addTo(map);
+
+      const bounds = L.latLngBounds(stations.map(s => [s.lat, s.lng]));
+      map.fitBounds(bounds, { padding: [50, 50] });
+
+      const etaPanel = document.getElementById('eta-panel');
+      const etaContent = document.getElementById('eta-content');
+      etaContent.innerHTML = '';
+      data.etas.forEach(eta => {
+        const etaItem = document.createElement('div');
+        etaItem.className = 'eta-item';
+        etaItem.innerHTML = `<strong>${eta.station}</strong>: ${eta.eta_hours} hrs`;
+        etaContent.appendChild(etaItem);
+      });
+      etaPanel.style.display = 'block';
+
+      const coords = data.geojson.features[0].geometry.coordinates.map(c => [c[1], c[0]]);
+      animationCoords = interpolatePath(coords, 10);
+      startTruckAnimation();
+
+    } catch (err) {
+      alert("Error: " + err.message);
+    }
+  }
+
+  function interpolatePath(coords, factor = 5) {
+    let interpolated = [];
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [lat1, lng1] = coords[i];
+      const [lat2, lng2] = coords[i + 1];
+      for (let j = 0; j < factor; j++) {
+        const t = j / factor;
+        const lat = lat1 + (lat2 - lat1) * t;
+        const lng = lng1 + (lng2 - lng1) * t;
+        interpolated.push([lat, lng]);
+      }
+    }
+    interpolated.push(coords[coords.length - 1]);
+    return interpolated;
+  }
+
+  function startTruckAnimation() {
+    if (truckMarker) map.removeLayer(truckMarker);
+    animationIndex = 0;
+    animationPaused = false;
+    document.getElementById('animation-controls').style.display = 'block';
+
+    truckMarker = L.circleMarker(animationCoords[0], {
+      radius: 10,
+      color: '#2c3e50',
+      fillColor: '#f1c40f',
+      fillOpacity: 1
+    }).addTo(map);
+
+    animate();
+  }
+
+  function animate() {
+    if (animationIndex >= animationCoords.length || animationPaused) return;
+    truckMarker.setLatLng(animationCoords[animationIndex]);
+    animationIndex++;
+    animationTimeout = setTimeout(animate, 100);
+  }
+
+  function pauseAnimation() {
+    animationPaused = true;
+    clearTimeout(animationTimeout);
+  }
+
+  function resumeAnimation() {
+    if (!animationPaused) return;
+    animationPaused = false;
+    animate();
+  }
+  
+  function restartAnimation() {
+    if (truckMarker) {
+      map.removeLayer(truckMarker);
+    }
+    clearTimeout(animationTimeout);
+    animationIndex = 0;
+    animationPaused = false;
+
+    truckMarker = L.circleMarker(animationCoords[0], {
+      radius: 10,
+      color: '#2c3e50',
+      fillColor: '#f1c40f',
+      fillOpacity: 1
+    }).addTo(map);
+
+    animate();
+  }
+
+</script>
+</body>
+</html>
